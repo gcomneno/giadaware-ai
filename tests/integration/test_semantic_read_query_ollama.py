@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import io
+import json
 import os
+import re
 import unittest
+from urllib.request import urlopen
 
 from giadaware_ai import (
     ReadQueryStatus,
@@ -67,6 +71,60 @@ class QualificationThinkConfigurationTests(unittest.TestCase):
                 "GIADAWARE_AI_QUALIFICATION_THINK must be 0 or 1",
             ):
                 _qualification_think()
+
+
+def _ollama_identity(base_url: str, model: str, expected_version: str,
+                     expected_digest: str) -> None:
+    if re.fullmatch(r"[a-f0-9]{64}", expected_digest) is None:
+        raise ValueError("Expected a complete lowercase SHA-256 model digest")
+    if not expected_version:
+        raise ValueError("Expected an exact Ollama version")
+    with urlopen(f"{base_url.rstrip('/')}/api/version", timeout=5) as response:
+        version = json.load(response)["version"]
+    if version != expected_version:
+        raise RuntimeError("Ollama version differs from the qualification pin")
+    with urlopen(f"{base_url.rstrip('/')}/api/tags", timeout=5) as response:
+        models = json.load(response)["models"]
+    digests = [entry["digest"] for entry in models if entry["name"] == model]
+    if digests != [expected_digest]:
+        raise RuntimeError("Ollama model inventory differs from the qualification pin")
+
+
+class QualificationIdentityTests(unittest.TestCase):
+    def assert_identity(self, *, version="0.32.15", name="candidate:2b",
+                        digest="a" * 64):
+        responses = [
+            io.BytesIO(json.dumps({"version": version}).encode()),
+            io.BytesIO(json.dumps({"models": [
+                {"name": name, "digest": digest},
+            ]}).encode()),
+        ]
+        with patch(f"{__name__}.urlopen", side_effect=responses) as open_url:
+            _ollama_identity("http://localhost:11434/", "candidate:2b",
+                             "0.32.15", "a" * 64)
+        self.assertEqual(open_url.call_count, 2)
+
+    def test_exact_identity_passes(self):
+        self.assert_identity()
+
+    def test_wrong_version_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "version differs"):
+            self.assert_identity(version="0.32.16")
+
+    def test_wrong_digest_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "model inventory differs"):
+            self.assert_identity(digest="b" * 64)
+
+    def test_wrong_tag_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "model inventory differs"):
+            self.assert_identity(name="other:2b")
+
+    def test_partial_digest_rejected_before_probe(self):
+        with patch(f"{__name__}.urlopen") as open_url:
+            with self.assertRaisesRegex(ValueError, "complete lowercase"):
+                _ollama_identity("http://localhost:11434", "candidate:2b",
+                                 "0.32.15", "abc")
+        open_url.assert_not_called()
 
 
 @unittest.skipUnless(
@@ -150,17 +208,17 @@ class SemanticReadQueryOllamaQualificationTests(unittest.TestCase):
                 "group",
             ),
         )
-        backend = OllamaBackend(
-            model=os.environ.get(
-                "GIADAWARE_AI_QUALIFICATION_MODEL",
-                "qwen2.5:1.5b-instruct",
-            ),
-            base_url=os.environ.get(
-                "GIADAWARE_AI_QUALIFICATION_BASE_URL",
-                "http://localhost:11434",
-            ),
-            think=_qualification_think(),
+        model = os.environ["GIADAWARE_AI_QUALIFICATION_MODEL"]
+        base_url = os.environ.get(
+            "GIADAWARE_AI_QUALIFICATION_BASE_URL", "http://localhost:11434"
         )
+        think = _qualification_think()
+        _ollama_identity(
+            base_url, model,
+            os.environ["GIADAWARE_AI_QUALIFICATION_OLLAMA_VERSION"],
+            os.environ["GIADAWARE_AI_QUALIFICATION_MODEL_DIGEST"],
+        )
+        backend = OllamaBackend(model=model, base_url=base_url, think=think)
         cls.interpreter = SemanticReadQueryInterpreter(
             backend,
             context,
