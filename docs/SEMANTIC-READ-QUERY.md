@@ -240,6 +240,9 @@ deterministic unit suite.
 The repository provides a reference qualification corpus:
 
 ```bash
+GIADAWARE_AI_QUALIFICATION_MODEL="$MODEL_TAG" \
+GIADAWARE_AI_QUALIFICATION_MODEL_DIGEST="$MODEL_SHA256" \
+GIADAWARE_AI_QUALIFICATION_OLLAMA_VERSION="$OLLAMA_VERSION" \
 GIADAWARE_AI_RUN_READ_QUERY_QUALIFICATION=1 \
 PYTHONPATH=src \
 python -m unittest discover \
@@ -248,9 +251,14 @@ python -m unittest discover \
   -v
 ```
 
+Before running, set the exact installed model tag, its 64-character digest,
+and the runtime version. The harness checks the server's version and model
+inventory before submitting any prompts. A preflight failure is not a semantic
+result. This corpus covers the synthetic observations context, not a consumer
+domain.
+
 Optional infrastructure overrides are:
 
-- `GIADAWARE_AI_QUALIFICATION_MODEL`;
 - `GIADAWARE_AI_QUALIFICATION_BASE_URL`;
 - `GIADAWARE_AI_QUALIFICATION_THINK` (`0` disables thinking, `1` enables it;
   when absent, the backend default is preserved).
